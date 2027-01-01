@@ -6,12 +6,13 @@
    ========================================================== */
 const API_BASE_URL = "https://ai-exam-solver-api.efedev0x.workers.dev";
 const SOLVE_ENDPOINT = `${API_BASE_URL.replace(/\/$/, "")}/api/solve`;
+const SOLVE_ONE_ENDPOINT = `${API_BASE_URL.replace(/\/$/, "")}/api/solve-one`;
 
 const MAX_FILES = 10;
 const MAX_IMAGE_DIM = 2048;      // Keskin OCR (eksi, virgül, üs, kök) için ideal çözünürlük
 const JPEG_QUALITY = 0.88;
 const MAX_PDF_BYTES = 12 * 1024 * 1024; // 12 MB
-const REQUEST_TIMEOUT_MS = 180000;      // 3 dakika
+const REQUEST_TIMEOUT_MS = 300000;      // 5 dakika (arkalı-önlü sınavlar için)
 
 // DOM Elements
 const uploadScreen = document.getElementById("uploadScreen");
@@ -47,7 +48,9 @@ const toast = document.getElementById("toast");
 
 // State
 let uploadedItems = []; // { id, name, kind: 'image'|'pdf', mimeType, dataUrl, base64 }
-let finalAnswers = [];  // [{ number, answer }]
+let finalAnswers = [];
+  lastExamLanguage = "";  // [{ number, answer, uncertain }]
+let lastExamLanguage = "";
 let progressTimer = null;
 
 // Init PWA Service Worker
@@ -441,6 +444,7 @@ solveBtn.addEventListener("click", async () => {
 
     stopProgress();
     finalAnswers = data.answers;
+    lastExamLanguage = data.examLanguage || "";
     renderAnswers(finalAnswers);
     switchScreen(resultScreen);
   } catch (err) {
@@ -462,20 +466,102 @@ solveBtn.addEventListener("click", async () => {
 function renderAnswers(answers) {
   answersList.innerHTML = "";
   answers.forEach((item, idx) => {
+    const qNum = item.number || idx + 1;
+    const rawAns = String(item.answer ?? "").trim() || "Okunamadı";
+    const isUncertain =
+      Boolean(item.uncertain) ||
+      rawAns.endsWith("?") ||
+      /okunamadı|doğrulanamadı|eksik görünüyor/i.test(rawAns);
+    const cleanAns = rawAns.replace(/\?+$/, "").trim();
+
     const li = document.createElement("li");
     li.className = "answer-row";
 
     const num = document.createElement("span");
     num.className = "answer-num";
-    num.textContent = `${item.number || idx + 1}.`;
+    num.textContent = `${qNum}.`;
 
     const val = document.createElement("span");
     val.className = "answer-val";
-    val.textContent = String(item.answer ?? "").trim() || "Okunamadı";
+    val.textContent = cleanAns;
 
     li.append(num, val);
+
+    if (isUncertain) {
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "retry-q-btn";
+      retryBtn.textContent = "?";
+      retryBtn.title = "Bu soruyu tekrar çöz";
+      retryBtn.setAttribute("aria-label", `${qNum}. soruyu tekrar çöz`);
+      retryBtn.addEventListener("click", () => retrySingleQuestion(idx, retryBtn, val));
+      li.appendChild(retryBtn);
+    }
+
     answersList.appendChild(li);
   });
+}
+
+async function retrySingleQuestion(idx, btn, valEl) {
+  const item = finalAnswers[idx];
+  if (!item || !uploadedItems.length) {
+    showAlert("Tekrar çözmek için sınav fotoğrafı yüklü olmalıdır.");
+    return;
+  }
+  if (!navigator.onLine) {
+    showAlert("İnternet bağlantısı yok.");
+    return;
+  }
+
+  btn.disabled = true;
+  btn.classList.add("spinning");
+  btn.textContent = "↻";
+
+  try {
+    const payload = {
+      questionNumber: String(item.number || idx + 1),
+      previousAnswer: String(item.answer || ""),
+      examLanguage: lastExamLanguage,
+      files: uploadedItems.map((u, i) => ({
+        order: i + 1,
+        mimeType: u.mimeType,
+        data: u.base64,
+      })),
+    };
+
+    const res = await fetch(SOLVE_ONE_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok || !data?.answer) {
+      throw new Error(data?.error || "Soru yeniden çözülemedi.");
+    }
+
+    finalAnswers[idx] = {
+      number: data.answer.number,
+      answer: data.answer.answer,
+      uncertain: Boolean(data.answer.uncertain),
+    };
+    valEl.textContent = finalAnswers[idx].answer;
+
+    if (!finalAnswers[idx].uncertain) {
+      btn.remove();
+      showToast(`${item.number}. soru doğrulandı`);
+    } else {
+      btn.disabled = false;
+      btn.classList.remove("spinning");
+      btn.textContent = "?";
+      showToast("Tekrar denendi");
+    }
+  } catch (err) {
+    btn.disabled = false;
+    btn.classList.remove("spinning");
+    btn.textContent = "?";
+    showAlert(err?.message || "Tekrar çözüm başarısız oldu.");
+  }
 }
 
 function buildPlainTextAnswers() {
@@ -524,6 +610,7 @@ exportPdfBtn.addEventListener("click", () => {
 newExamBtn.addEventListener("click", () => {
   uploadedItems = [];
   finalAnswers = [];
+  lastExamLanguage = "";
   hideAlert();
   renderPreviews();
   switchScreen(uploadScreen);
