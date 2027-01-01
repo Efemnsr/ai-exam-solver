@@ -131,16 +131,21 @@ dropZone.addEventListener("drop", (e) => {
   }
 });
 
-cameraInput.addEventListener("change", async (e) => {
-  const files = e.target.files ? Array.from(e.target.files) : [];
-  await handleFiles(files);
-  e.target.value = "";
-});
-galleryInput.addEventListener("change", async (e) => {
-  const files = e.target.files ? Array.from(e.target.files) : [];
-  await handleFiles(files);
-  e.target.value = "";
-});
+async function onFileInputChange(e) {
+  const input = e.target;
+  const files = input.files ? Array.from(input.files) : [];
+  if (!files.length) return;
+  try {
+    await handleFiles(files);
+    if (uploadedItems.length > 0) {
+      showToast(`${uploadedItems.length} dosya hazır`);
+    }
+  } finally {
+    input.value = "";
+  }
+}
+cameraInput.addEventListener("change", onFileInputChange);
+galleryInput.addEventListener("change", onFileInputChange);
 
 // File processing & image optimization
 function fileToDataUrl(file) {
@@ -152,11 +157,26 @@ function fileToDataUrl(file) {
   });
 }
 
-function optimizeImage(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
+async function optimizeImage(file) {
+  // iOS Safari'de createObjectURL yerine FileReader çok daha stabil çalışır
+  const rawDataUrl = await fileToDataUrl(file);
+  const rawMime = file.type && file.type.startsWith("image/") ? file.type : "image/jpeg";
+  const rawBase64 = rawDataUrl.split(",")[1] || "";
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finishRaw = () => {
+      if (settled) return;
+      settled = true;
+      resolve({ mimeType: rawMime, dataUrl: rawDataUrl, base64: rawBase64 });
+    };
+
+    // 5 sn içinde canvas sıkıştırması bitmezse orijinal görselle devam et (ÇÖZ asla kilitli kalmaz!)
+    const timer = setTimeout(finishRaw, 5000);
+
     const img = new Image();
     img.onload = () => {
+      if (settled) return;
       try {
         let { width, height } = img;
         const maxSide = Math.max(width, height);
@@ -176,22 +196,24 @@ function optimizeImage(file) {
 
         const dataUrl = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
         const base64 = dataUrl.split(",")[1];
-        URL.revokeObjectURL(url);
-        resolve({
-          mimeType: "image/jpeg",
-          dataUrl,
-          base64,
-        });
-      } catch (err) {
-        URL.revokeObjectURL(url);
-        reject(new Error("Görsel işlenemedi."));
+        if (!base64 || base64.length < 100) {
+          clearTimeout(timer);
+          finishRaw();
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve({ mimeType: "image/jpeg", dataUrl, base64 });
+      } catch {
+        clearTimeout(timer);
+        finishRaw();
       }
     };
     img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error(`"${file.name}" yüklenemedi. Desteklenen bir görsel seçin.`));
+      clearTimeout(timer);
+      finishRaw();
     };
-    img.src = url;
+    img.src = rawDataUrl;
   });
 }
 
@@ -208,7 +230,7 @@ async function handleFiles(fileList) {
   for (const file of files) {
     try {
       const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-      const isImage = file.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name);
+      const isImage = !isPdf && (file.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name) || file.type === "");
 
       if (!isPdf && !isImage) {
         showAlert(`"${file.name}" desteklenmiyor. Fotoğraf veya PDF yükleyin.`);
