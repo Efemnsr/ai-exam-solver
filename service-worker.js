@@ -1,9 +1,9 @@
-const CACHE_NAME = "ai-exam-solver-v4";
+const CACHE_NAME = "ai-exam-solver-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=4",
-  "./script.js?v=4",
+  "./style.css?v=5",
+  "./script.js?v=5",
   "./manifest.json",
   "./assets/icon-192.png",
   "./assets/icon-512.png",

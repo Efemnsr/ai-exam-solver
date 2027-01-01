@@ -48,8 +48,7 @@ const toast = document.getElementById("toast");
 
 // State
 let uploadedItems = []; // { id, name, kind: 'image'|'pdf', mimeType, dataUrl, base64 }
-let finalAnswers = [];
-  lastExamLanguage = "";  // [{ number, answer, uncertain }]
+let finalAnswers = [];  // [{ number, answer, uncertain }]
 let lastExamLanguage = "";
 let progressTimer = null;
 
