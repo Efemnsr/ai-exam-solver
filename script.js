@@ -105,30 +105,9 @@ function switchScreen(target) {
 
 alertClose.addEventListener("click", hideAlert);
 
-// Upload triggers
-cameraBtn.addEventListener("click", () => {
-  hideAlert();
-  cameraInput.value = "";
-  cameraInput.click();
-});
-
-galleryBtn.addEventListener("click", () => {
-  hideAlert();
-  galleryInput.value = "";
-  galleryInput.click();
-});
-
-dropZone.addEventListener("click", () => {
-  hideAlert();
-  galleryInput.value = "";
-  galleryInput.click();
-});
-
-dropZone.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" || e.key === " ") {
-    e.preventDefault();
-    galleryInput.click();
-  }
+// Upload triggers (iOS Safari için native <label> + overlay input kullanılır, JS .click() çağrılmaz)
+[cameraBtn, galleryBtn, dropZone].forEach((el) => {
+  if (el) el.addEventListener("click", () => hideAlert());
 });
 
 // Drag & drop
@@ -152,8 +131,16 @@ dropZone.addEventListener("drop", (e) => {
   }
 });
 
-cameraInput.addEventListener("change", (e) => handleFiles(e.target.files));
-galleryInput.addEventListener("change", (e) => handleFiles(e.target.files));
+cameraInput.addEventListener("change", async (e) => {
+  const files = e.target.files ? Array.from(e.target.files) : [];
+  await handleFiles(files);
+  e.target.value = "";
+});
+galleryInput.addEventListener("change", async (e) => {
+  const files = e.target.files ? Array.from(e.target.files) : [];
+  await handleFiles(files);
+  e.target.value = "";
+});
 
 // File processing & image optimization
 function fileToDataUrl(file) {
